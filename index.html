@@ -532,7 +532,7 @@ async function loadOrders() {
             const _loaderActual  = safeParse(o.loader_actual_time, null);
             const _extraDistricts = safeParse(o.extra_districts, []);
             const _extraServices  = safeParse(o.extra_services, null);
-
+const _extraMaterials = safeParse(o.extra_materials, []);
             const allAddresses = (() => {
                 const load = (o.load_addresses || []).map(a => ({...a, type: a.type || 'load'}));
                 const unload = (o.unload_addresses || []).map(a => ({...a, type: 'unload'}));
@@ -579,6 +579,7 @@ async function loadOrders() {
                 tboAmount: o.tbo_amount || null,
                 tboDriverLoaderPay: o.tbo_driver_loader_pay || null,
                 extraServices: _extraServices,
+extraMaterials: _extraMaterials,   // 🔽 ДОБАВЛЕНО
                 vehicleExtraCost: o.vehicle_extra_cost || 0,
                 driverExtraIncome: o.driver_extra_income || 0,
                 loadStartTime:   normalizedLoadStart,
@@ -829,8 +830,20 @@ if (o.extraServices) {
 if (extrasTotal > 0) {
     html += `<div class="calc-row" style="color:#8b5cf6"><span>🛎 Доп услуги:</span><span>+ ${extrasTotal.toLocaleString('ru-RU')} ₽</span></div>`;
 }
-const total = vehicleCost + loaderCostTotal + extrasTotal;
-html += `<div class="calc-total"><span>ИТОГО клиент:</span><span>${total.toLocaleString('ru-RU')} ₽</span></div>`;
+
+// 🔽 ДОП. МАТЕРИАЛЫ (из диспетчера)
+let materialsTotal = 0;
+if (o.extraMaterials && o.extraMaterials.length > 0) {
+    o.extraMaterials.forEach(m => {
+        const amt = parseInt(m.amount) || 0;
+        if (amt > 0) {
+            materialsTotal += amt;
+            html += `<div class="calc-row" style="color:#8b5cf6"><span>📦 ${m.name || 'Доп. услуга'}:</span><span>+ ${amt.toLocaleString('ru-RU')} ₽</span></div>`;
+        }
+    });
+}
+
+const total = vehicleCost + loaderCostTotal + extrasTotal + materialsTotal;html += `<div class="calc-total"><span>ИТОГО клиент:</span><span>${total.toLocaleString('ru-RU')} ₽</span></div>`;
 
 if (o.category === 'trash' && o.tboAmount) {
 const driverLoaderPay = o.tboDriverLoaderPay || driverGetTrashDriverLoaderPay(vtype);
@@ -1119,7 +1132,14 @@ const loadersBadge = (o.loaderInfo && o.loaderInfo.count > 0)
 const noteBadge = o.note
     ? `<span class="loaders-badge" style="background:#fef3c7;color:#92400e;font-weight:700" title="Есть сообщение в чате">💬</span>`
     : '';
-
+// 🔽 НОВЫЙ БЕЙДЖ: доп. услуги
+const hasExtraServices = !!(o.extraServices && (
+    (o.extraServices.expedition && o.extraServices.expedition.cost > 0) ||
+    (o.extraServices.documents && o.extraServices.documents.cost > 0)
+));
+const extraServicesBadge = hasExtraServices
+    ? `<span class="loaders-badge" style="background:#8b5cf6" title="Есть доп. услуги">🛎</span>`
+    : '';
 const driverBadge = (o.category !== 'loaders-only' && o.driver)
     ? `<span class="loaders-badge" style="background:${o.driver === currentDriver ? '#10b981' : '#dc2626'}" title="Назначенный водитель">👤${o.driver}</span>`
     : '';
@@ -1131,6 +1151,7 @@ const collapsedHeader = `<div class="collapsed-header" onclick="toggleOrderExpan
 <span class="ch-client">${o.name}</span>
 ${loadersBadge}
 ${noteBadge}
+${extraServicesBadge}
 ${driverBadge}
 ${vehicleShort}
 <span class="ch-sum">${(o.price || 0).toLocaleString('ru-RU')} ₽</span>
@@ -1173,13 +1194,36 @@ ${o.category !== 'loaders-only' ? `
   <div class="pv-right" style="color:#4b5563">${getCategoryLabel(o.category)}</div>
 </div>
 `}
-
+${(() => {
+    if (!o.extraServices) return '';
+    const exp = o.extraServices.expedition;
+    const doc = o.extraServices.documents;
+    const hasExp = exp && exp.cost > 0;
+    const hasDoc = doc && doc.cost > 0;
+    if (!hasExp && !hasDoc) return '';
+    let lines = '';
+    if (hasExp) {
+        lines += `<div style="display:flex;justify-content:space-between;padding:2px 0;">
+            <span>📦 Экспедирование (${exp.hours} ч):</span>
+            <b>+${exp.cost.toLocaleString('ru-RU')} ₽</b></div>`;
+    }
+    if (hasDoc) {
+        lines += `<div style="display:flex;justify-content:space-between;padding:2px 0;">
+            <span>📄 Документы (${doc.hours} ч):</span>
+            <b>+${doc.cost.toLocaleString('ru-RU')} ₽</b></div>`;
+    }
+    return `<div style="background:#f5f3ff; border:1px solid #ddd6fe; border-left:4px solid #8b5cf6; border-radius:6px; padding:8px 12px; margin-bottom:10px; font-size:12px; color:#5b21b6;">
+        <div style="font-weight:700; margin-bottom:4px;">🛎 Доп. услуги (клиент оплачивает):</div>
+        ${lines}
+    </div>`;
+})()}
 ${(() => {
     let vehicleCostPreview = 0;
     let loaderCostPreview = 0;
     const _sh = o.startHour != null ? o.startHour : (o.timeHour != null ? parseInt(o.timeHour) : 12);
     const _surch = driverGetSurcharge(_sh);
-
+    
+    
     if (o.category === 'intercity-place' && o.intercityData) {
         const icd = o.intercityData;
         if (icd.fixed) {
@@ -1199,8 +1243,41 @@ ${(() => {
     if (o.loaderInfo) {
         loaderCostPreview = (o.loaderInfo.rate || 700) * (o.loaderInfo.count || 1);
     }
-
-    const totalPreview = vehicleCostPreview + loaderCostPreview;
+    // 🔽 ДОП. УСЛУГИ В ПРЕДВАРИТЕЛЬНОМ РАСЧЁТЕ
+    let extrasPreview = 0;
+    let extrasPreviewHtml = '';
+    if (o.extraServices) {
+        const exp = o.extraServices.expedition;
+        const doc = o.extraServices.documents;
+        if (exp && exp.cost > 0) {
+            extrasPreview += exp.cost;
+            extrasPreviewHtml += `<div style="display:flex; justify-content:space-between; padding:2px 0; color:#8b5cf6;">
+                <span>📦 Экспедирование (${exp.hours} ч):</span>
+                <span style="font-weight:600;">+${exp.cost.toLocaleString('ru-RU')} ₽</span>
+            </div>`;
+        }
+        if (doc && doc.cost > 0) {
+            extrasPreview += doc.cost;
+            extrasPreviewHtml += `<div style="display:flex; justify-content:space-between; padding:2px 0; color:#8b5cf6;">
+                <span>📄 Документы (${doc.hours} ч):</span>
+                <span style="font-weight:600;">+${doc.cost.toLocaleString('ru-RU')} ₽</span>
+            </div>`;
+        }
+    }
+    // 🔽 ДОП. МАТЕРИАЛЫ
+    if (o.extraMaterials && o.extraMaterials.length > 0) {
+        o.extraMaterials.forEach(m => {
+            const amt = parseInt(m.amount) || 0;
+            if (amt > 0) {
+                extrasPreview += amt;
+                extrasPreviewHtml += `<div style="display:flex; justify-content:space-between; padding:2px 0; color:#8b5cf6;">
+                    <span>📦 ${m.name || 'Доп. услуга'}:</span>
+                    <span style="font-weight:600;">+${amt.toLocaleString('ru-RU')} ₽</span>
+                </div>`;
+            }
+        });
+    }
+    const totalPreview = vehicleCostPreview + loaderCostPreview + extrasPreview;
 
     return `
     <div style="background:#f9fafb; border:1px solid #e5e7eb; border-radius:8px; padding:10px 12px; margin-bottom:12px; font-size:13px; color:#374151;">
@@ -1211,12 +1288,13 @@ ${(() => {
             <span style="font-weight:600;">${vehicleCostPreview.toLocaleString('ru-RU')} ₽</span>
         </div>
         ` : ''}
-        ${loaderCostPreview > 0 ? `
+                ${loaderCostPreview > 0 ? `
         <div style="display:flex; justify-content:space-between; padding:2px 0;">
             <span>👥 Грузчики (${o.loaderInfo.count} чел × ${o.loaderInfo.rate}₽/ч):</span>
             <span style="font-weight:600;">${loaderCostPreview.toLocaleString('ru-RU')} ₽</span>
         </div>
         ` : ''}
+        ${extrasPreviewHtml}
         <div style="display:flex; justify-content:space-between; padding:6px 0 2px 0; border-top:1px dashed #d1d5db; margin-top:4px; font-size:14px;">
             <span style="font-weight:700;">ИТОГО:</span>
             <span style="font-weight:800; color:#ea580c;">${totalPreview.toLocaleString('ru-RU')} ₽</span>
@@ -1793,6 +1871,11 @@ let extras = 0;
 if (order.extraServices) {
     extras = (order.extraServices.expedition?.cost || 0) + (order.extraServices.documents?.cost || 0);
 }
+// 🔽 ДОП. МАТЕРИАЛЫ
+let materialsTotal = 0;
+if (order.extraMaterials && order.extraMaterials.length > 0) {
+    materialsTotal = order.extraMaterials.reduce((s, m) => s + (parseInt(m.amount) || 0), 0);
+}
 let extrasDetail = '';
 if (order.extraServices) {
     if (order.extraServices.expedition?.cost) {
@@ -1810,17 +1893,19 @@ if (order.loaderInfo && (order.loaderActualTime || order.actualTime)) {
     loaderCostClient = driverCalcLoaderHourly(order.loaderInfo.rate, startH, lTm, order.loaderInfo.halfRate || Math.round(order.loaderInfo.rate / 2)) * order.loaderInfo.count;
 }
 
-const totalToClient = vehicleCost + loaderCostClient + extras;
+const totalToClient = vehicleCost + loaderCostClient + extras + materialsTotal;
 
 infoBox.innerHTML = `
 <div style="background:#eff6ff; border:1px solid #bfdbfe; border-radius:8px; padding:12px; margin-bottom:12px; font-size:13px;">
 <div style="display:flex; justify-content:space-between;"><span>🚗 Машина:</span><b>${vehicleCost.toLocaleString('ru-RU')} ₽</b></div>
 ${loaderCostClient > 0 ? `<div style="display:flex; justify-content:space-between;"><span>👥 Грузчики (${order.loaderInfo.count} чел):</span><b>${loaderCostClient.toLocaleString('ru-RU')} ₽</b></div>` : ''}
+
+
 ${extrasDetail}
 ${extras > 0 ? `<div style="display:flex; justify-content:space-between; border-top:1px dashed #bfdbfe; margin-top:4px; padding-top:4px;"><span>🛎 Доп услуги итого:</span><b style="color:#8b5cf6;">+${extras.toLocaleString('ru-RU')} ₽</b></div>` : ''}
+${materialsTotal > 0 ? `<div style="display:flex; justify-content:space-between; font-size:12px; color:#8b5cf6; padding-left:12px; margin-top:4px;"><span>📦 Доп. материалы:</span><b>+${materialsTotal.toLocaleString('ru-RU')} ₽</b></div>` : ''}
 <div style="display:flex; justify-content:space-between; border-top:1px solid #bfdbfe; margin-top:6px; padding-top:6px; font-size:15px;"><span>ИТОГО клиент:</span><b style="color:#ff6b00;">${totalToClient.toLocaleString('ru-RU')} ₽</b></div>
-</div>`;
-} else if (infoBox) {
+</div>`;} else if (infoBox) {
 infoBox.innerHTML = '';
 }
 document.getElementById('payment-modal').classList.add('show');
